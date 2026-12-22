@@ -1,0 +1,18 @@
+{
+  "name": "NTS-3 Layers",
+  "manufacturer": "transistor2441",
+  "version": "1.0.1",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "Ko2r",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "category": "Synth",
+  "file32": "VST/nts-3-layers-arm32.so",
+  "file64": "VST/nts-3-layers-arm64.so",
+  "description": "Turns the Korg NTS-3 kaoss pad into a 4-layer MIDI controller. Sends CCs through its own MIDI port. Makes no sound.",
+  "author": "transistor2441",
+  "url": "",
+  "license": "MIT"
+}

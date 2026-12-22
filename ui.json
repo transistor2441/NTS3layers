@@ -1,0 +1,159 @@
+{
+  "kit": "mpc-red",
+  "pages": [
+    {
+      "name": "MAIN",
+      "controls": [
+        {
+          "param": "Layer",
+          "widget": "switch"
+        },
+        {
+          "param": "Send",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Switch By",
+          "widget": "switch"
+        },
+        "empty",
+        {
+          "param": "MIDI Port",
+          "widget": "switch"
+        },
+        {
+          "param": "Last CC In",
+          "widget": "knob"
+        },
+        {
+          "param": "Last PC In",
+          "widget": "knob"
+        },
+        "empty"
+      ]
+    },
+    {
+      "name": "FX1",
+      "controls": [
+        {
+          "param": "FX1 X CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX1 Y CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX1 Depth CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX1 Channel",
+          "widget": "knob"
+        },
+        {
+          "param": "FX1 Touch CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX1 Mute CC",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "FX2",
+      "controls": [
+        {
+          "param": "FX2 X CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX2 Y CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX2 Depth CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX2 Channel",
+          "widget": "knob"
+        },
+        {
+          "param": "FX2 Touch CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX2 Mute CC",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "FX3",
+      "controls": [
+        {
+          "param": "FX3 X CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX3 Y CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX3 Depth CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX3 Channel",
+          "widget": "knob"
+        },
+        {
+          "param": "FX3 Touch CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX3 Mute CC",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "FX4",
+      "controls": [
+        {
+          "param": "FX4 X CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX4 Y CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX4 Depth CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX4 Channel",
+          "widget": "knob"
+        },
+        {
+          "param": "FX4 Touch CC",
+          "widget": "knob"
+        },
+        {
+          "param": "FX4 Mute CC",
+          "widget": "knob"
+        }
+      ]
+    }
+  ],
+  "style": {
+    "background": "ff1e1d1e",
+    "accent": "ffd31145",
+    "text": "ffffffff",
+    "muted": "ff9a9a9e"
+  }
+}
