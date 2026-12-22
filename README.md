@@ -2,7 +2,7 @@
 
 Plugin instrument pour MPC autonome (MPC OS 3.10.1 ou plus) qui transforme le Korg NTS-3 kaoss pad en contrôleur MIDI à 4 couches. Le NTS-3 envoie les mêmes CC quel que soit le FX choisi ; le plugin les renvoie avec d'autres numéros selon la couche active, par son propre port MIDI. Il ne fait aucun son.
 
-**État : prototype.** Sur MPC Live III, le port de sortie s'ouvre. La conversion des CC est vérifiée dans le simulateur du SDK. L'écoute directe du NTS-3 (1.1) reste à confirmer sur la MPC.
+**État : prototype.** Vérifié sur MPC Live III (journal du 22/12/2026) : port de sortie, écoute directe du NTS-3, conversion X / Y / Depth / Touch / Mute, changement de couche par FX on/off. À confirmer : la détection du geste « FX + pad » (1.2).
 
 ## CC
 
@@ -17,16 +17,16 @@ Entre parenthèses : le CC reçu du NTS-3. Les numéros et canaux de sortie se r
 
 ## Changer de couche
 
-Korg ne documente aucun message MIDI pour un simple appui sur FX1 à FX4. Le plugin suit donc les gestes qui ont un CC par FX dans l'implémentation MIDI :
+Un simple appui sur FX1 à FX4 n'envoie rien en MIDI (vérifié). Les gestes suivis :
 
-- maintenir FXn et toucher le pad (Freeze : CC 105, 109, 113, 117), ou l'appui long qui déverrouille ce FX ;
+- **maintenir FXn et toucher le pad** : le NTS-3 fige ce FX (Freeze) sans l'annoncer. Le plugin lui demande donc son programme courant (SysEx 10H) à chaque toucher et y lit l'état Freeze des 4 FX. Il garde les CC en attente jusqu'à la réponse, 60 ms au plus. Le FX figé, dont la LED clignote, est la couche active ; le plugin libère les autres.
 - FXn puis clic sur la molette (on/off : CC 106, 110, 114, 118) ;
 - FXn puis rotation de la molette (type d'effet : CC 80 à 83) ;
 - `Layer` à l'écran ou avec un Q-Link.
 
-À confirmer sur le matériel : `FX CC In` affiche le dernier de ces CC reçus.
-
 `Switch By` vaut `FX Btn` par défaut. `Program` et `Both` acceptent aussi les Program Change (programmes 1, 2, 3, 4 → FX1 à FX4, puis le cycle recommence).
+
+Le plugin modifie l'état Freeze du programme en cours sur le NTS-3 (CC 105, 109, 113, 117). Rien n'est enregistré tant que le programme n'est pas sauvegardé sur l'appareil.
 
 ## Utilisation
 

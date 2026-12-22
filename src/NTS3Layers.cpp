@@ -3,6 +3,10 @@
 // MIDI in                  : the plugin looks for the NTS-3 on the ALSA sequencer and listens to it directly, so
 //                            no track input or monitoring is involved. Without it, the track's MIDI is used.
 //                            CC 12 pad X, 13 pad Y, 14 depth, 102 touch, 15 mute.
+// Layer change             : hold FXn and touch the pad. The NTS-3 sends no message for this, but it freezes that FX,
+//                            and the freeze flags are in its current program: the plugin asks for it on every touch.
+//                            The frozen FX (its LED blinks) is the active layer; the plugin releases the others.
+//                            Also: FX on/off and effect type CCs, Program Change, "Layer" on screen / Q-Link.
 // MIDI out                 : each layer has its own channel and CC numbers, sent through an ALSA sequencer
 //                            port, because the MPC discards MIDI sent the regular plugin way.
 // Makes no sound. MIT licence.
@@ -76,6 +80,7 @@ public:
         if (outPort_ < 0) { close_(s); return; }
         seq_ = s;
         const bool listen = get(in_, "event_input") && get(pollfds_, "poll_descriptors") && get(connect_, "connect_from")
+            && get(connectTo_, "connect_to")
             && get(ciNew_, "client_info_malloc") && get(ciFree_, "client_info_free") && get(ciSet_, "client_info_set_client")
             && get(ciGet_, "client_info_get_client") && get(ciName_, "client_info_get_name") && get(ciType_, "client_info_get_type")
             && get(ciNext_, "query_next_client")
@@ -83,17 +88,18 @@ public:
             && get(piSetP_, "port_info_set_port") && get(piGet_, "port_info_get_port") && get(piName_, "port_info_get_name")
             && get(piCaps_, "port_info_get_capability") && get(piNext_, "query_next_port");
         // Not open to subscriptions by others, so it does not appear among the MPC's MIDI outputs.
-        if (listen) inPort_ = port(s, "NTS-3 listener", kWrite | kNoExport, (1u << 1) | (1u << 20));
+        if (listen) inPort_ = port(s, "NTS-3 listener", kRead | kWrite | kNoExport, (1u << 1) | (1u << 20));
 #else
         (void)name;
 #endif
     }
 
-    // Every readable port of a hardware (kernel) client.
-    std::vector<Source> hardwareInputs()
+    // Every readable (inputs) or writable port of the hardware (kernel) clients.
+    std::vector<Source> hardwarePorts(bool inputs)
     {
         std::vector<Source> found;
         if (!canListen()) return found;
+        const unsigned caps = inputs ? (kRead | kSubsRead) : (kWrite | kSubsWrite);
         void *ci = nullptr, *pi = nullptr;
         if (ciNew_(&ci) < 0) return found;
         if (piNew_(&pi) < 0) { ciFree_(ci); return found; }
@@ -106,7 +112,7 @@ public:
             piSetC_(pi, client);
             piSetP_(pi, -1);
             while (piNext_(seq_, pi) >= 0)
-                if ((piCaps_(pi) & (kRead | kSubsRead)) == (kRead | kSubsRead))
+                if ((piCaps_(pi) & caps) == caps)
                     found.push_back({client, piGet_(pi), name + " / " + text(piName_(pi))});
         }
         piFree_(pi);
@@ -116,6 +122,7 @@ public:
 
     // 0 = connected, -16 (EBUSY) = was already connected, other negative = refused.
     int listenTo(const Source& s) { return connect_(seq_, inPort_, s.client, s.port); }
+    int talkTo(const Source& s) { return connectTo_(seq_, inPort_, s.client, s.port); }
 
     void wait(int ms)
     {
@@ -138,20 +145,37 @@ public:
         return in_(seq_, &e) >= 0 ? e : nullptr;
     }
 
-    bool cc(int channel, int number, int value)
+    // From the public port to the MPC, or (toNts3) from the private port to the NTS-3.
+    bool cc(int channel, int number, int value, bool toNts3 = false)
     {
         if (!seq_) return false;
-        SeqEvent e;
-        std::memset(&e, 0, sizeof e);
-        e.type = 10; e.queue = 253;             // CONTROLLER, direct delivery
-        e.srcPort = (uint8_t)outPort_;
-        e.dstClient = 254; e.dstPort = 253;     // to every subscriber
+        SeqEvent e = blank(10 /*CONTROLLER*/, toNts3);
         e.channel = (uint8_t)channel; e.param = (uint32_t)number; e.value = value;
         return out_(seq_, &e) >= 0;
     }
 
+    bool sysexToNts3(const uint8_t* bytes, uint32_t n)
+    {
+        if (!canListen()) return false;
+        SeqEvent e = blank(130 /*SYSEX*/, true);
+        e.flags = 1u << 2;                      // variable length: length, then a packed pointer
+        std::memcpy(&e.channel, &n, 4);
+        std::memcpy(&e.channel + 4, &bytes, sizeof bytes);
+        return out_(seq_, &e) >= 0;
+    }
+
 private:
-    static constexpr unsigned kRead = 1u << 0, kWrite = 1u << 1, kSubsRead = 1u << 5, kNoExport = 1u << 7;
+    static constexpr unsigned kRead = 1u << 0, kWrite = 1u << 1, kSubsRead = 1u << 5, kSubsWrite = 1u << 6, kNoExport = 1u << 7;
+    SeqEvent blank(uint8_t type, bool toNts3) const
+    {
+        SeqEvent e;
+        std::memset(&e, 0, sizeof e);
+        e.type = type;
+        e.queue = 253;                          // direct delivery
+        e.srcPort = (uint8_t)(toNts3 ? inPort_ : outPort_);
+        e.dstClient = 254; e.dstPort = 253;     // to every subscriber of that port
+        return e;
+    }
     static std::string text(const char* s) { return s ? s : ""; }
 
     template <typename F> bool get(F& f, const char* name)
@@ -177,7 +201,7 @@ private:
     int (*close_)(void*) = nullptr;
     int (*in_)(void*, SeqEvent**) = nullptr;
     int (*pollfds_)(void*, struct pollfd*, unsigned, short) = nullptr;
-    int (*connect_)(void*, int, int, int) = nullptr;
+    int (*connect_)(void*, int, int, int) = nullptr, (*connectTo_)(void*, int, int, int) = nullptr;
     int (*ciNew_)(void**) = nullptr;
     void (*ciFree_)(void*) = nullptr;
     void (*ciSet_)(void*, int) = nullptr;
@@ -289,7 +313,7 @@ private:
         mpc::PluginInfo info;
         info.name = "NTS-3 Layers"; info.vendor = "transistor2441";
         info.uniqueId = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version = 1100; info.isInstrument = true;
+        info.version = 1200; info.isInstrument = true;
         info.numInputs = 0; info.numOutputs = 2;
         return info;
     }
@@ -302,14 +326,14 @@ private:
     }
 
     // Layer named by an FX1..4 message, or -1. Touch CCs (104, 108...) are ignored: they follow the pad.
-    static int layerOf(int cc)
+    static int layerOf(int cc, int value)
     {
         if (cc >= 80 && cc <= 83) return cc - 80;                    // effect type changed
         if (cc >= 104 && cc <= 119)
         {
             const int kind = (cc - 104) % 4, fx = (cc - 104) / 4;
-            if (kind == 1 || kind == 2) return fx;                   // freeze, on/off: engaging and releasing
-                                                                     // both mean that FX button is being pressed
+            if (kind == 2) return fx;                                // on/off: both ways mean FXn was pressed
+            if (kind == 1 && value >= 64) return fx;                 // freeze engaged
         }
         return -1;
     }
@@ -334,7 +358,7 @@ private:
     void controlChange(int cc, int value)
     {
         lastCc_ = cc;
-        const int fx = layerOf(cc);
+        const int fx = layerOf(cc, value);
         if (fx >= 0)
         {
             fxCc_ = cc;
@@ -344,6 +368,93 @@ private:
         }
         const int c = controlOf(cc);
         if (c < 0) return;
+        if (c == 3 && direct_ && getInt(kSwitchBy) != 2)
+        {
+            // Which FX is frozen decides the layer of this touch: keep its first moments until the answer.
+            if (value >= 64 && unanswered_ < 3) { holding_ = true; holdUntil_ = Clock::now() + std::chrono::milliseconds(60); }
+            askProgram();
+        }
+        if (holding_) waiting_.push_back({cc, value});
+        else convert(c, value);
+    }
+
+    void releaseHeld()
+    {
+        holding_ = false;
+        for (const auto& m : waiting_) convert(controlOf(m.first), m.second);
+        waiting_.clear();
+    }
+
+    // Asks for the NTS-3's current program (function 10H; the answer is 40H).
+    void askProgram()
+    {
+        if (!direct_ || channel_ < 0) return;
+        const uint8_t request[8] = {0xF0, 0x42, (uint8_t)(0x30 | channel_), 0x00, 0x01, 0x72, 0x10, 0xF7};
+        ++unanswered_;
+        askedAt_ = Clock::now();
+        if (!port_.sysexToNts3(request, sizeof request)) log_.line("     demande de programme non envoyee");
+    }
+
+    // Program data: 576 7-bit bytes = 72 groups of (top bits, 7 bytes) = 504 bytes. FX blocks of 116 bytes start at
+    // 32; byte 32 of a block holds the flags: bit 0 on/off, bit 1 pad freeze, bit 2 depth freeze.
+    void programReceived(const uint8_t* d, size_t n)
+    {
+        if (n < 576) { log_.line("     programme incomplet : %u octets", (unsigned)n); return; }
+        std::vector<uint8_t> p;
+        for (size_t g = 0; g < 576; g += 8)
+            for (int k = 0; k < 7; ++k) p.push_back((uint8_t)(d[g + 1 + k] | (((d[g] >> k) & 1) << 7)));
+        if (std::memcmp(p.data(), "PROG", 4) != 0) { log_.line("     programme illisible"); return; }
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - askedAt_).count();
+        if (unanswered_ > 0 && !answered_) log_.line("     programme recu en %.1f ms", ms);
+        unanswered_ = 0;
+        answered_ = true;
+        if (program_.size() == p.size())
+            for (size_t i = 0; i < p.size(); ++i)
+                if (p[i] != program_[i])
+                {
+                    const int fx = i >= 32 && i < 496 ? (int)(i - 32) / 116 + 1 : 0;
+                    log_.line("     programme[%u] (FX%d, octet %d) : %02X -> %02X  (%.1f ms)", (unsigned)i, fx,
+                              fx ? (int)(i - 32) % 116 : (int)i, program_[i], p[i], ms);
+                }
+        int before = 0, now = 0;
+        for (int l = 0; l < kLayers; ++l)
+        {
+            const size_t at = 32 + 116 * (size_t)l + 32;
+            if (program_.size() == p.size() && (program_[at] & 2)) before |= 1 << l;
+            if (p[at] & 2) now |= 1 << l;
+        }
+        program_ = p;
+        frozen_ = now;
+        if (getInt(kSwitchBy) != 2)
+        {
+            const int layer = 1 << getInt(kLayer);
+            int fresh = now & ~before & ~layer;                      // frozen since the last answer
+            if (fresh == 0 && !(now & layer)) fresh = now;           // or the only candidates left
+            for (int l = 0; l < kLayers; ++l)
+                if (fresh & (1 << l)) { selectLayer(l); break; }
+        }
+        markLayer();
+    }
+
+    // Leaves exactly the active layer frozen, so that its FX LED blinks and any other FX can be frozen next.
+    void markLayer()
+    {
+        shown_ = getInt(kLayer);
+        if (!answered_ || !direct_ || channel_ < 0 || getInt(kSwitchBy) == 2) return;
+        for (int l = 0; l < kLayers; ++l)
+        {
+            const bool want = l == shown_;
+            if (((frozen_ >> l) & 1) == (want ? 1 : 0)) continue;
+            port_.cc(channel_, 105 + 4 * l, want ? 127 : 0, true);
+            frozen_ = want ? frozen_ | (1 << l) : frozen_ & ~(1 << l);
+            const size_t at = 32 + 116 * (size_t)l + 32;             // our own change is not a new gesture
+            program_[at] = (uint8_t)(want ? program_[at] | 2 : program_[at] & ~2);
+            log_.line("     vers NTS-3 : CC %d = %d (FX%d %s)", 105 + 4 * l, want ? 127 : 0, l + 1, want ? "clignote" : "libere");
+        }
+    }
+
+    void convert(int c, int value)
+    {
         int l = getInt(kLayer);
         if (c >= 3)                                                  // touch, mute: release where it was pressed
         {
@@ -376,8 +487,23 @@ private:
                 direct(*e);
             }
             track();
+            if (holding_ && Clock::now() >= holdUntil_) { log_.line("     pas de reponse a temps"); releaseHeld(); }
+            if (answered_ && getInt(kLayer) != shown_) markLayer();  // changed on screen or by a CC
+            // While logging, watch the program for anything that an FX button changes.
+            if (log_.on() && !holding_ && unanswered_ < 20 && now - askedAt_ > std::chrono::milliseconds(300)) askProgram();
             if (now >= nextScreen) { screen(); nextScreen = now + std::chrono::milliseconds(50); }
         }
+    }
+
+    static std::string lowered(std::string t)
+    {
+        std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return t;
+    }
+    static bool isNts3(const std::string& name)
+    {
+        const std::string t = lowered(name);
+        return t.find("nts-3") != std::string::npos || t.find("kaoss") != std::string::npos;
     }
 
     // Finds the NTS-3 again after it is plugged in or out.
@@ -385,11 +511,9 @@ private:
     {
         std::string all;
         bool connected = false;
-        for (const Source& s : port_.hardwareInputs())
+        for (const Source& s : port_.hardwarePorts(true))
         {
-            std::string lower = s.name;
-            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-            const bool nts3 = lower.find("nts-3") != std::string::npos || lower.find("kaoss") != std::string::npos;
+            const bool nts3 = isNts3(s.name);
             int result = 1;
             if (nts3)
             {
@@ -402,6 +526,18 @@ private:
             all += std::string("\n             ") + line + s.name;
             if (nts3) { std::snprintf(line, sizeof line, result == 0 ? "  [ecoute]" : "  [refus %d]", result); all += line; }
         }
+        // Commands go to the NTS-3's own port ("SOUND"), not to its MIDI OUT jack.
+        std::vector<Source> outs;
+        for (const Source& s : port_.hardwarePorts(false))
+            if (isNts3(s.name)) outs.push_back(s);
+        const bool named = std::any_of(outs.begin(), outs.end(), [](const Source& s) { return lowered(s.name).find("sound") != std::string::npos; });
+        for (const Source& s : outs)
+            if (!named || lowered(s.name).find("sound") != std::string::npos)
+            {
+                const int result = port_.talkTo(s);
+                all += "\n             vers " + s.name + (result == 0 || result == -16 ? "  [ouvert]" : "  [refus " + std::to_string(result) + "]");
+            }
+        if (!connected) { answered_ = false; unanswered_ = 0; program_.clear(); frozen_ = 0; sysex_.clear(); if (holding_) releaseHeld(); }
         direct_ = connected;
         if (all == known_) return;
         known_ = all;
@@ -414,7 +550,7 @@ private:
         const int ch = e.channel + 1, value = (int)e.value;
         switch (e.type)
         {
-            case 10: log_.line("NTS-3 canal %d CC %u = %d", ch, (unsigned)e.param, value); controlChange((int)e.param, value); break;
+            case 10: channel_ = e.channel & 15; log_.line("NTS-3 canal %d CC %u = %d", ch, (unsigned)e.param, value); controlChange((int)e.param, value); break;
             case 11: log_.line("NTS-3 canal %d Program Change %d", ch, value); programChange(value & 127); break;
             case 36: case 42: break;                                 // clock, active sensing: constant, not logged
             case 130:                                                // SysEx: length, then a packed pointer
@@ -424,14 +560,31 @@ private:
                 const uint8_t* bytes = nullptr;
                 std::memcpy(&n, raw, 4);
                 std::memcpy(&bytes, raw + 4, sizeof bytes);
-                std::string hex;
-                char b[4];
-                for (uint32_t i = 0; bytes && i < n && i < 48; ++i) { std::snprintf(b, sizeof b, " %02X", bytes[i]); hex += b; }
-                log_.line("NTS-3 SysEx %u octets%s", (unsigned)n, hex.c_str());
+                for (uint32_t i = 0; bytes && i < n; ++i)            // long messages come in several events
+                {
+                    if (bytes[i] == 0xF0) sysex_.clear();
+                    if (sysex_.size() < 4096) sysex_.push_back(bytes[i]);
+                    if (bytes[i] == 0xF7) { sysex(); sysex_.clear(); }
+                }
                 break;
             }
             default: log_.line("NTS-3 evenement type %d canal %d param %u valeur %d", e.type, ch, (unsigned)e.param, value);
         }
+    }
+
+    void sysex()
+    {
+        const std::vector<uint8_t>& m = sysex_;
+        if (m.size() > 7 && m[0] == 0xF0 && m[1] == 0x42 && m[3] == 0x00 && m[4] == 0x01 && m[5] == 0x72 && m[6] == 0x40)
+        {
+            programReceived(m.data() + 7, m.size() - 8);
+            if (holding_) releaseHeld();
+            return;
+        }
+        std::string hex;
+        char b[4];
+        for (size_t i = 0; i < m.size() && i < 32; ++i) { std::snprintf(b, sizeof b, " %02X", m[i]); hex += b; }
+        log_.line("NTS-3 SysEx %u octets%s", (unsigned)m.size(), hex.c_str());
     }
 
     void track()
@@ -476,7 +629,11 @@ private:
     bool direct_ = false, fromTrack_ = false, logWanted_ = false;
     int lastCc_ = -1, lastPc_ = -1, fxCc_ = -1;
     int held_[2] = {-1, -1};
-    Clock::time_point guard_{};
+    Clock::time_point guard_{}, holdUntil_{}, askedAt_{};
+    std::vector<uint8_t> sysex_, program_;
+    std::vector<std::pair<int, int>> waiting_;                         // CCs kept until the program is received
+    bool holding_ = false, answered_ = false;
+    int channel_ = -1, unanswered_ = 0, frozen_ = 0, shown_ = 0;
 };
 
 MPC_PLUGIN_ENTRY(Nts3Layers)
