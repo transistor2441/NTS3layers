@@ -2,7 +2,7 @@
 
 Plugin instrument pour MPC autonome (MPC OS 3.10.1 ou plus) qui transforme le Korg NTS-3 kaoss pad en contrôleur MIDI à 4 couches. Le NTS-3 envoie les mêmes CC quel que soit le FX choisi ; le plugin les renvoie avec d'autres numéros selon la couche active, par son propre port MIDI. Il ne fait aucun son.
 
-**État : prototype.** Il compile et passe le simulateur du SDK. La conversion des CC n'a pas encore été testée, ni sur ordinateur ni sur MPC.
+**État : prototype.** Sur MPC Live III, le port de sortie s'ouvre. La conversion des CC est vérifiée dans le simulateur du SDK. L'écoute directe du NTS-3 (1.1) reste à confirmer sur la MPC.
 
 ## CC
 
@@ -30,11 +30,11 @@ Korg ne documente aucun message MIDI pour un simple appui sur FX1 à FX4. Le plu
 
 ## Utilisation
 
-1. Charger le plugin sur une piste : entrée NTS-3, Monitor sur In. `MIDI Port` doit afficher OK.
-2. Preferences > MIDI/Sync : activer Control pour « NTS-3 Layers », le désactiver pour le NTS-3.
+1. Brancher le NTS-3 en USB et charger le plugin sur une piste. Il cherche le NTS-3 toutes les secondes et l'écoute directement par ALSA : ni l'entrée ni le Monitor de la piste n'interviennent. `NTS-3 In` affiche `Direct`. Sinon, il se rabat sur le MIDI de la piste (`Track`).
+2. Preferences > MIDI/Sync : activer Control pour « NTS-3 Layers », désactiver Control et Track pour le NTS-3.
 3. Pour MIDI Learn, régler `Send` sur le seul contrôle à apprendre, puis revenir à All.
 
-`Last CC In` et `Last PC In` montrent les derniers messages reçus.
+`Last CC In`, `Last PC In` et `FX CC In` montrent les derniers messages reçus. `Log` écrit tout dans `Content/nts3-log.txt`, dans le dossier du plugin (le fichier repart de zéro à chaque activation).
 
 ## Compiler
 

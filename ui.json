@@ -17,7 +17,10 @@
           "param": "Switch By",
           "widget": "switch"
         },
-        "empty",
+        {
+          "param": "NTS-3 In",
+          "widget": "switch"
+        },
         {
           "param": "MIDI Port",
           "widget": "switch"
@@ -33,6 +36,10 @@
         {
           "param": "FX CC In",
           "widget": "knob"
+        },
+        {
+          "param": "Log",
+          "widget": "switch"
         }
       ]
     },
