@@ -3,3 +3,4 @@ dist/
 .DS_Store
 __pycache__/
 Content/nts3-log.txt
+logs/

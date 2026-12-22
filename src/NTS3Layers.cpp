@@ -3,9 +3,9 @@
 // MIDI in                  : the plugin looks for the NTS-3 on the ALSA sequencer and listens to it directly, so
 //                            no track input or monitoring is involved. Without it, the track's MIDI is used.
 //                            CC 12 pad X, 13 pad Y, 14 depth, 102 touch, 15 mute.
-// Layer change             : hold FXn and touch the pad. The NTS-3 sends no message for this, but it freezes that FX,
-//                            and the freeze flags are in its current program: the plugin asks for it on every touch.
-//                            The frozen FX (its LED blinks) is the active layer; the plugin releases the others.
+// Layer change             : long press on FXn. A plain press sends nothing, but a long press on a frozen FX releases
+//                            it and sends its freeze CC. So the plugin keeps the four FX frozen (their LEDs blink):
+//                            the one that gets released names the layer, and is frozen again at once.
 //                            Also: FX on/off and effect type CCs, Program Change, "Layer" on screen / Q-Link.
 // MIDI out                 : each layer has its own channel and CC numbers, sent through an ALSA sequencer
 //                            port, because the MPC discards MIDI sent the regular plugin way.
@@ -313,7 +313,7 @@ private:
         mpc::PluginInfo info;
         info.name = "NTS-3 Layers"; info.vendor = "transistor2441";
         info.uniqueId = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version = 1200; info.isInstrument = true;
+        info.version = 1300; info.isInstrument = true;
         info.numInputs = 0; info.numOutputs = 2;
         return info;
     }
@@ -326,14 +326,14 @@ private:
     }
 
     // Layer named by an FX1..4 message, or -1. Touch CCs (104, 108...) are ignored: they follow the pad.
-    static int layerOf(int cc, int value)
+    static int layerOf(int cc)
     {
         if (cc >= 80 && cc <= 83) return cc - 80;                    // effect type changed
         if (cc >= 104 && cc <= 119)
         {
             const int kind = (cc - 104) % 4, fx = (cc - 104) / 4;
             if (kind == 2) return fx;                                // on/off: both ways mean FXn was pressed
-            if (kind == 1 && value >= 64) return fx;                 // freeze engaged
+            if (kind == 1) return fx;                                // freeze released (long press) or engaged
         }
         return -1;
     }
@@ -358,41 +358,38 @@ private:
     void controlChange(int cc, int value)
     {
         lastCc_ = cc;
-        const int fx = layerOf(cc, value);
+        const int fx = layerOf(cc);
         if (fx >= 0)
         {
             fxCc_ = cc;
+            if (cc >= 104 && (cc - 104) % 4 == 1)
+            {
+                frozen_ = value >= 64 ? frozen_ | (1 << fx) : frozen_ & ~(1 << fx);
+                if (value < 64) rearm_ |= 1 << fx;
+                armAt_ = Clock::now() + std::chrono::milliseconds(100);
+            }
             // A new program may also report the state of all four FX: the program number wins.
             if (getInt(kSwitchBy) != 2 && Clock::now() >= guard_) selectLayer(fx);
             return;
         }
         const int c = controlOf(cc);
         if (c < 0) return;
-        if (c == 3 && direct_ && getInt(kSwitchBy) != 2)
-        {
-            // Which FX is frozen decides the layer of this touch: keep its first moments until the answer.
-            if (value >= 64 && unanswered_ < 3) { holding_ = true; holdUntil_ = Clock::now() + std::chrono::milliseconds(60); }
-            askProgram();
-        }
-        if (holding_) waiting_.push_back({cc, value});
-        else convert(c, value);
-    }
-
-    void releaseHeld()
-    {
-        holding_ = false;
-        for (const auto& m : waiting_) convert(controlOf(m.first), m.second);
-        waiting_.clear();
+        convert(c, value);
     }
 
     // Asks for the NTS-3's current program (function 10H; the answer is 40H).
     void askProgram()
     {
-        if (!direct_ || channel_ < 0) return;
-        const uint8_t request[8] = {0xF0, 0x42, (uint8_t)(0x30 | channel_), 0x00, 0x01, 0x72, 0x10, 0xF7};
-        ++unanswered_;
         askedAt_ = Clock::now();
-        if (!port_.sysexToNts3(request, sizeof request)) log_.line("     demande de programme non envoyee");
+        if (!direct_) return;
+        ++unanswered_;
+        // Until the NTS-3's channel is known, ask on all 16: it only answers on its own.
+        for (int ch = 0; ch < 16; ++ch)
+        {
+            if (channel_ >= 0 && ch != channel_) continue;
+            const uint8_t request[8] = {0xF0, 0x42, (uint8_t)(0x30 | ch), 0x00, 0x01, 0x72, 0x10, 0xF7};
+            if (!port_.sysexToNts3(request, sizeof request)) log_.line("     demande de programme non envoyee");
+        }
     }
 
     // Program data: 576 7-bit bytes = 72 groups of (top bits, 7 bytes) = 504 bytes. FX blocks of 116 bytes start at
@@ -416,41 +413,39 @@ private:
                     log_.line("     programme[%u] (FX%d, octet %d) : %02X -> %02X  (%.1f ms)", (unsigned)i, fx,
                               fx ? (int)(i - 32) % 116 : (int)i, program_[i], p[i], ms);
                 }
-        int before = 0, now = 0;
+        int now = 0;
         for (int l = 0; l < kLayers; ++l)
         {
             const size_t at = 32 + 116 * (size_t)l + 32;
-            if (program_.size() == p.size() && (program_[at] & 2)) before |= 1 << l;
+            if (program_.size() != p.size()) log_.line("     FX%d : etat %02X", l + 1, p[at]);
             if (p[at] & 2) now |= 1 << l;
         }
         program_ = p;
+        // Exactly one FX released without a CC: the gesture counts all the same. Several: the program changed.
+        const int released = frozen_ & ~now;
         frozen_ = now;
         if (getInt(kSwitchBy) != 2)
-        {
-            const int layer = 1 << getInt(kLayer);
-            int fresh = now & ~before & ~layer;                      // frozen since the last answer
-            if (fresh == 0 && !(now & layer)) fresh = now;           // or the only candidates left
             for (int l = 0; l < kLayers; ++l)
-                if (fresh & (1 << l)) { selectLayer(l); break; }
-        }
-        markLayer();
+                if (released == 1 << l) selectLayer(l);
+        arm();
     }
 
-    // Leaves exactly the active layer frozen, so that its FX LED blinks and any other FX can be frozen next.
-    void markLayer()
+    // Freezes every FX that is not, ready for the next long press.
+    void arm()
     {
-        shown_ = getInt(kLayer);
+        armAt_ = Clock::time_point::max();
         if (!answered_ || !direct_ || channel_ < 0 || getInt(kSwitchBy) == 2) return;
-        for (int l = 0; l < kLayers; ++l)
-        {
-            const bool want = l == shown_;
-            if (((frozen_ >> l) & 1) == (want ? 1 : 0)) continue;
-            port_.cc(channel_, 105 + 4 * l, want ? 127 : 0, true);
-            frozen_ = want ? frozen_ | (1 << l) : frozen_ & ~(1 << l);
-            const size_t at = 32 + 116 * (size_t)l + 32;             // our own change is not a new gesture
-            program_[at] = (uint8_t)(want ? program_[at] | 2 : program_[at] & ~2);
-            log_.line("     vers NTS-3 : CC %d = %d (FX%d %s)", 105 + 4 * l, want ? 127 : 0, l + 1, want ? "clignote" : "libere");
-        }
+        frozen_ &= ~rearm_;                                          // even if an older answer still said "frozen"
+        rearm_ = 0;
+        for (int l = 0; l < kLayers; ++l) freeze(l, true);
+    }
+
+    void freeze(int l, bool on)
+    {
+        if (((frozen_ >> l) & 1) == (on ? 1 : 0)) return;
+        const bool sent = port_.cc(channel_, 105 + 4 * l, on ? 127 : 0, true);
+        frozen_ = on ? frozen_ | (1 << l) : frozen_ & ~(1 << l);
+        log_.line("     vers NTS-3 : CC %d = %d%s", 105 + 4 * l, on ? 127 : 0, sent ? "" : "  (non envoye)");
     }
 
     void convert(int c, int value)
@@ -487,12 +482,13 @@ private:
                 direct(*e);
             }
             track();
-            if (holding_ && Clock::now() >= holdUntil_) { log_.line("     pas de reponse a temps"); releaseHeld(); }
-            if (answered_ && getInt(kLayer) != shown_) markLayer();  // changed on screen or by a CC
-            // While logging, watch the program for anything that an FX button changes.
-            if (log_.on() && !holding_ && unanswered_ < 20 && now - askedAt_ > std::chrono::milliseconds(300)) askProgram();
+            if (Clock::now() >= armAt_) arm();
+            // The program tells whether the FX are still frozen (it changes with the NTS-3's programs).
+            if (now - askedAt_ > std::chrono::milliseconds(log_.on() ? 500 : 2000)) askProgram();
             if (now >= nextScreen) { screen(); nextScreen = now + std::chrono::milliseconds(50); }
         }
+        if (direct_ && channel_ >= 0)                                // leaves the NTS-3 unfrozen
+            for (int l = 0; l < kLayers; ++l) freeze(l, false);
     }
 
     static std::string lowered(std::string t)
@@ -537,7 +533,7 @@ private:
                 const int result = port_.talkTo(s);
                 all += "\n             vers " + s.name + (result == 0 || result == -16 ? "  [ouvert]" : "  [refus " + std::to_string(result) + "]");
             }
-        if (!connected) { answered_ = false; unanswered_ = 0; program_.clear(); frozen_ = 0; sysex_.clear(); if (holding_) releaseHeld(); }
+        if (!connected) { answered_ = false; unanswered_ = 0; program_.clear(); frozen_ = rearm_ = 0; sysex_.clear(); }
         direct_ = connected;
         if (all == known_) return;
         known_ = all;
@@ -577,8 +573,8 @@ private:
         const std::vector<uint8_t>& m = sysex_;
         if (m.size() > 7 && m[0] == 0xF0 && m[1] == 0x42 && m[3] == 0x00 && m[4] == 0x01 && m[5] == 0x72 && m[6] == 0x40)
         {
+            channel_ = m[2] & 15;
             programReceived(m.data() + 7, m.size() - 8);
-            if (holding_) releaseHeld();
             return;
         }
         std::string hex;
@@ -629,11 +625,10 @@ private:
     bool direct_ = false, fromTrack_ = false, logWanted_ = false;
     int lastCc_ = -1, lastPc_ = -1, fxCc_ = -1;
     int held_[2] = {-1, -1};
-    Clock::time_point guard_{}, holdUntil_{}, askedAt_{};
+    Clock::time_point guard_{}, askedAt_{}, armAt_ = Clock::time_point::max();
     std::vector<uint8_t> sysex_, program_;
-    std::vector<std::pair<int, int>> waiting_;                         // CCs kept until the program is received
-    bool holding_ = false, answered_ = false;
-    int channel_ = -1, unanswered_ = 0, frozen_ = 0, shown_ = 0;
+    bool answered_ = false;
+    int channel_ = -1, unanswered_ = 0, frozen_ = 0, rearm_ = 0;
 };
 
 MPC_PLUGIN_ENTRY(Nts3Layers)
