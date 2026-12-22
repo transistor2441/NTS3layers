@@ -30,7 +30,10 @@
           "param": "Last PC In",
           "widget": "knob"
         },
-        "empty"
+        {
+          "param": "FX CC In",
+          "widget": "knob"
+        }
       ]
     },
     {

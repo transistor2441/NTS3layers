@@ -17,11 +17,16 @@ Entre parenthèses : le CC reçu du NTS-3. Les numéros et canaux de sortie se r
 
 ## Changer de couche
 
-- Program Change du NTS-3 : programmes 1, 2, 3, 4 → FX1, FX2, FX3, FX4, puis le cycle recommence.
-- CC de sélection (80-83), Freeze (105, 109, 113, 117) ou on/off (106, 110, 114, 118) d'un FX.
+Korg ne documente aucun message MIDI pour un simple appui sur FX1 à FX4. Le plugin suit donc les gestes qui ont un CC par FX dans l'implémentation MIDI :
+
+- maintenir FXn et toucher le pad (Freeze : CC 105, 109, 113, 117), ou l'appui long qui déverrouille ce FX ;
+- FXn puis clic sur la molette (on/off : CC 106, 110, 114, 118) ;
+- FXn puis rotation de la molette (type d'effet : CC 80 à 83) ;
 - `Layer` à l'écran ou avec un Q-Link.
 
-`Switch By` limite le changement aux boutons FX ou aux programmes. Les 250 ms qui suivent un Program Change ignorent les CC de FX.
+À confirmer sur le matériel : `FX CC In` affiche le dernier de ces CC reçus.
+
+`Switch By` vaut `FX Btn` par défaut. `Program` et `Both` acceptent aussi les Program Change (programmes 1, 2, 3, 4 → FX1 à FX4, puis le cycle recommence).
 
 ## Utilisation
 

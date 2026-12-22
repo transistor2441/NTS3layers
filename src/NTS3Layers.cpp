@@ -26,7 +26,7 @@ const char* const kControlNames[kControls] = {"X CC", "Y CC", "Depth CC", "Touch
 const int kDefaultCc[kLayers][kControls] = {
     {20, 21, 22, 23, 24}, {40, 41, 42, 43, 44}, {52, 53, 54, 55, 56}, {85, 86, 87, 88, 89}};
 
-enum ParamIndex { kSend = 0, kLayer, kSwitchBy, kPort, kLastCc, kLastPc, kFirstLayer };
+enum ParamIndex { kSend = 0, kLayer, kSwitchBy, kPort, kLastCc, kLastPc, kFxCc, kFirstLayer };
 constexpr int kPerLayer = 1 + kControls;       // channel + CCs
 inline int channelParam(int l) { return kFirstLayer + l * kPerLayer; }
 inline int ccParam(int l, int c) { return channelParam(l) + 1 + c; }
@@ -109,12 +109,13 @@ public:
     {
         addParam(hidden(mpc::choiceParam("send", "Send", {"All", "X", "Y", "Depth", "Touch", "Mute"}, 0)));
         addParam(mpc::choiceParam("layer", "Layer", {"FX1", "FX2", "FX3", "FX4"}, 0));
-        addParam(hidden(mpc::choiceParam("switchby", "Switch By", {"Both", "FX Btn", "Program"}, 0)));
+        addParam(hidden(mpc::choiceParam("switchby", "Switch By", {"Both", "FX Btn", "Program"}, 1)));
         addParam(hidden(mpc::choiceParam("port", "MIDI Port", {"FAILED", "OK"}, 0)));
         std::vector<std::string> nums{"-"};
         for (int i = 0; i < 128; ++i) nums.push_back(std::to_string(i));
         addParam(hidden(mpc::choiceParam("lastcc", "Last CC In", nums, 0)));
         addParam(hidden(mpc::choiceParam("lastpc", "Last PC In", nums, 0)));
+        addParam(hidden(mpc::choiceParam("fxcc", "FX CC In", nums, 0)));
         for (int l = 0; l < kLayers; ++l)
         {
             const std::string n = std::to_string(l + 1);
@@ -150,7 +151,7 @@ private:
         mpc::PluginInfo info;
         info.name = "NTS-3 Layers"; info.vendor = "transistor2441";
         info.uniqueId = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version = 1010; info.isInstrument = true;
+        info.version = 1020; info.isInstrument = true;
         info.numInputs = 0; info.numOutputs = 2;
         return info;
     }
@@ -163,13 +164,14 @@ private:
     }
 
     // Layer named by an FX1..4 message, or -1. Touch CCs (104, 108...) are ignored: they follow the pad.
-    static int layerOf(int cc, int value)
+    static int layerOf(int cc)
     {
         if (cc >= 80 && cc <= 83) return cc - 80;                    // effect type changed
         if (cc >= 104 && cc <= 119)
         {
             const int kind = (cc - 104) % 4, fx = (cc - 104) / 4;
-            if (kind == 2 || (kind == 1 && value >= 64)) return fx;  // on/off, freeze engaged
+            if (kind == 1 || kind == 2) return fx;                   // freeze, on/off: engaging and releasing
+                                                                     // both mean that FX button is being pressed
         }
         return -1;
     }
@@ -188,9 +190,10 @@ private:
         if (!e.isController()) return;
         const int cc = e.controller(), value = e.controllerValue();
         lastCc_ = cc;
-        const int fx = layerOf(cc, value);
+        const int fx = layerOf(cc);
         if (fx >= 0)
         {
+            fxCc_ = cc;
             // A new program may also report the state of all four FX: the program number wins.
             if (by != 2 && guard_ == 0) selectLayer(fx);
             return;
@@ -225,13 +228,14 @@ private:
             show(kPort, port_.ok() ? 1.0f : 0.0f);
             show(kLastCc, (float)(lastCc_ + 1) / 128.0f);
             show(kLastPc, (float)(lastPc_ + 1) / 128.0f);
+            show(kFxCc, (float)(fxCc_ + 1) / 128.0f);
         }
     }
 
     MidiPort port_;
     std::thread ui_;
     std::atomic<bool> quit_{false}, layerChanged_{false};
-    std::atomic<int> lastCc_{-1}, lastPc_{-1};
+    std::atomic<int> lastCc_{-1}, lastPc_{-1}, fxCc_{-1};
     int held_[2] = {-1, -1};
     int guard_ = 0;
     double rate_ = 44100.0;
